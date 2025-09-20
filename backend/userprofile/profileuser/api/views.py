@@ -1,130 +1,131 @@
-from rest_framework import viewsets
-from .serializers import ProductSerializer
-from ..models import Product
-import random
-from django.shortcuts import render
-from django.utils.timezone import now
-from django.core.mail import send_mail
-from rest_framework import generics, permissions
-from rest_framework.views import APIView
-from rest_framework.authtoken.views import ObtainAuthToken
-from rest_framework.authtoken.models import Token
+# backend/userprofile/profileuser/api/views.py
+
+from rest_framework import generics, status
 from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
-from ..models import User
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.authtoken.models import Token
+from rest_framework.views import APIView
+from django.utils import timezone
 from datetime import timedelta
-from .serializers import UserSerializer, RegisterSerializer
+from django.core.mail import send_mail
+from ..models import User
+from .serializers import RegisterSerializer, LoginSerializer, VerifyOtpSerializer
 from django.conf import settings
 
-class ProductViewSet(viewsets.ModelViewSet):
-    queryset = Product.objects.all()
-    serializer_class = ProductSerializer
+import random
 
-
-class RequestOTPView(APIView):
-    permission_classes = [IsAuthenticated]
-    def post(self, request):
-        serializer = UserSerializer(data=request.data)
-        if serializer.is_valid():
-            email = serializer.validated_data['email']
-            otp = str(random.randint(100000, 999999))
-
-            # (optional: delete old otp)
-            User.objects.filter(email=email).delete()
-            User.objects.create(email=email, otp=otp)
-
-            # Send email
-            send_mail(
-                subject="Your OTP Code",
-                message=f"Your OTP is {otp}",
-                from_email="jaitrakpatel3824@gmail.com",
-                recipient_list=[email],
-            )
-            return Response({'message': 'OTP sent to email.'})
-        return Response(serializer.errors, status=400)
-
-class VerifyOTPView(APIView):
-    permission_classes = [IsAuthenticated]
-    def post(self, request):
-        serializer = UserSerializer(data=request.data)
-        if serializer.is_valid():
-            email = serializer.validated_data['email']
-            otp = serializer.validated_data['otp']
-
-            try:
-                otp_record = User.objects.get(email=email, otp=otp)
-                # check if expired (valid for 5 min)
-                if now() > otp_record.created_at + timedelta(minutes=5):
-                    return Response({'error': 'OTP expired'}, status=400)
-                otp_record.delete()  # delete after use
-                return Response({'message': 'OTP verified'})
-                print(serializer.errors)
-            except User.DoesNotExist:
-                return Response({'error': 'Invalid OTP'}, status=400)
-        return Response(serializer.errors, status=400)
-
-class RegisterUser(generics.CreateAPIView):
-    queryset = User.objects.all()
+class RegisterUserView(generics.CreateAPIView):
     serializer_class = RegisterSerializer
-    permission_classes = [permissions.AllowAny]
-    def create(self, request, *args, **kwargs):
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        token, created = Token.objects.get_or_create(user=user)
+        # After saving user, generate OTP
+        otp_code = str(random.randint(100000, 999999))
+        user.otp = otp_code
+        user.otp_created_at = timezone.now()
+        user.save()
+        # send email
+        send_mail(
+            subject="Your OTP Code",
+            message=f"Hello {user.username}, your OTP code is {otp_code}",
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+        )
+
         return Response({
-            'message': 'User registered successfully',
-            'user': {
-                'id': user.id,
-                'username': user.username,
-                'email': user.email,
-            },
-            'token': token.key,
+            "message": "User registered. Please check your email for OTP to verify your account."
         }, status=status.HTTP_201_CREATED)
 
-class CustomAuthToken(ObtainAuthToken):
-    permission_classes = [IsAuthenticated]
-    def post(self, request, *args, **kwargs):
-        response = super().post(request, *args, **kwargs)
-        token = Token.objects.get(key=response.data['token'])
-        return Response({'token': token.key, 'user_id': token.user_id})
+class VerifyOTPView(APIView):
+    permission_classes = [AllowAny]  # because user not logged in yet
+    serializer_class = VerifyOtpSerializer
 
-class VerifyTokenView(APIView):
-    permission_classes = [IsAuthenticated]
-    
-    def post(self, request):
-        user = request.user
-        serializer = UserSerializer(user)
+    def post(self, request, *args, **kwargs):
+        serializer = VerifyOtpSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        username = serializer.validated_data['username']
+        otp = serializer.validated_data['otp']
+        try:
+            user = User.objects.get(username=username)
+        except User.DoesNotExist:
+            return Response({"error": "User not found"}, status=status.HTTP_400_BAD_REQUEST)
+        # check OTP expiry
+        if not user.otp or user.otp_created_at is None:
+            return Response({"error": "OTP not generated"}, status=status.HTTP_400_BAD_REQUEST)
+        if timezone.now() > user.otp_created_at + timedelta(minutes=5):
+            return Response({"error": "OTP expired"}, status=status.HTTP_400_BAD_REQUEST)
+        if otp != user.otp:
+            return Response({"error": "Invalid OTP"}, status=status.HTTP_400_BAD_REQUEST)
+        # OTP correct: clear it or mark user as verified
+        user.otp = None
+        user.otp_created_at = None
+        user.save()
+        # Optionally you can return token so user can auto login
+        token, created = Token.objects.get_or_create(user=user)
         return Response({
-            'verified': True,
-            'user': serializer.data
+            "message": "OTP verified, registration complete",
+            "token": token.key,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email
+            }
         }, status=status.HTTP_200_OK)
 
-class UserViewSet(APIView):
+class LoginView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        username = serializer.validated_data['username']
+        password = serializer.validated_data['password']
+        try:
+            user = User.objects.get(username=username)
+        except User.DoesNotExist:
+            return Response({"error": "Invalid credentials"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not user.check_password(password):
+            return Response({"error": "Invalid credentials"}, status=status.HTTP_400_BAD_REQUEST)
+        # optionally check that OTP has been verified (i.e. user.otp is None)
+        if user.otp is not None:
+            return Response({"error": "User not verified (OTP pending)"}, status=status.HTTP_403_FORBIDDEN)
+        token, created = Token.objects.get_or_create(user=user)
+        return Response({
+            "message": "Login successful",
+            "token": token.key,
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+            }
+        }, status=status.HTTP_200_OK)
+
+class ProfileView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self , request):
-        obj = User.objects.all()
-        serializer = UserSerializer(obj , many = True)
-        return Response(serializer.data)
-    
-    def post(self , request):
-        serializer = UserSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors)
-
-    def put(self , request):
+    def get(self, request, *args, **kwargs):
         user = request.user
-        serializer = UserSerializer(user, data=request.data, partial=True)
-        if serializer.is_valid():
-            serializer.save()
-            return Response(serializer.data)
-        return Response(serializer.errors)
+        return Response({
+            "id": user.id,
+            "username": user.username,
+            "email": user.email,
+        })
+
     def delete(self , request):
         userid = request.data.get('id')
         obj = User.objects.get(id = userid)
         obj.delete()
         return Response({'massage':'Person deleted'})
+    
+    def put(self, request, *args, **kwargs):
+        user = request.user
+        username = request.data.get('username')
+        if username:
+            user.username = username
+            user.save()
+            return Response({"message": "Username updated", "username": user.username})
+        return Response({"error": "No username provided"}, status=status.HTTP_400_BAD_REQUEST)

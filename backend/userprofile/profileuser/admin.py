@@ -1,6 +1,10 @@
 from django.contrib import admin
-from .models import Product, User
-# Register your models here.
+from .models import  User
+from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
-admin.site.register(Product)
-admin.site.register(User)
+# Register your models here.
+class UserAdmin(BaseUserAdmin):
+    model = User
+    list_display = ('email', 'username', 'is_active')
+admin.site.register(User, UserAdmin)
+# admin.site.register(Product)
