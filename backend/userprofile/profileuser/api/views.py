@@ -14,40 +14,74 @@ from django.conf import settings
 
 import random
 
-class RegisterUserView(generics.CreateAPIView):
-    serializer_class = RegisterSerializer
+# class RegisterUserView(generics.CreateAPIView):
+#     serializer_class = RegisterSerializer
+#     permission_classes = [AllowAny]
+
+#     def post(self, request, *args, **kwargs):
+#         serializer = self.get_serializer(data=request.data)
+#         serializer.is_valid(raise_exception=True)
+#         user = serializer.save()
+#         # After saving user, generate OTP
+#         otp_code = str(random.randint(100000, 999999))
+#         user.otp = otp_code
+#         user.otp_created_at = timezone.now()
+#         user.save()
+#         # send email
+#         send_mail(
+#             subject="Your OTP Code",
+#             message=f"Hello {user.username}, your OTP code is {otp_code}",
+#             from_email=settings.DEFAULT_FROM_EMAIL,
+#             recipient_list=[user.email],
+#         )
+
+#         return Response({
+#             "message": "User registered. Please check your email for OTP to verify your account."
+#         }, status=status.HTTP_201_CREATED)
+
+class RegisterUserView(APIView):
     permission_classes = [AllowAny]
 
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = serializer.save()
-        # After saving user, generate OTP
-        otp_code = str(random.randint(100000, 999999))
-        user.otp = otp_code
-        user.otp_created_at = timezone.now()
-        user.save()
-        # send email
-        send_mail(
-            subject="Your OTP Code",
-            message=f"Hello {user.username}, your OTP code is {otp_code}",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[user.email],
-        )
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
+        if serializer.is_valid():
+            user = serializer.save()
+            # Generate OTP
+            otp_code = str(random.randint(100000, 999999))
+            user.otp = otp_code
+            user.otp_created_at = timezone.now()
+            user.save()
+            # Send OTP via email
+            send_mail(
+                subject="Your OTP Code",
+                message=f"Hello {user.username}, your OTP code is {otp_code}",
+                from_email=settings.DEFAULT_FROM_EMAIL,
+                recipient_list=[user.email],
+            )
+            # Create token for authentication
+            token, created = Token.objects.get_or_create(user=user)
 
-        return Response({
-            "message": "User registered. Please check your email for OTP to verify your account."
-        }, status=status.HTTP_201_CREATED)
+            return Response({
+                "message": "User registered. OTP sent to your email.",
+                "user": {
+                    "id": user.id,
+                    "username": user.username,
+                    "email": user.email,
+                },
+                "token": token.key
+            }, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class VerifyOTPView(APIView):
     permission_classes = [AllowAny]  # because user not logged in yet
     serializer_class = VerifyOtpSerializer
 
     def post(self, request, *args, **kwargs):
+        print("Received data:", request.data)
         serializer = VerifyOtpSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        username = serializer.validated_data['username']
-        otp = serializer.validated_data['otp']
+        username = serializer.validated_data.get('username')
+        otp = serializer.validated_data.get('otp')
         try:
             user = User.objects.get(username=username)
         except User.DoesNotExist:

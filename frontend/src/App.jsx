@@ -57,7 +57,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <nav>
-        <Link to="/">Register</Link> | <Link to="/verify">Login(OTP)</Link> | <Link to="/profile">Profile</Link>
+        <Link to="/">Register</Link> <span>  </span>
+        <Link to="/verify">Login(OTP)</Link> <span>  </span>
+        <Link to="/profile">Profile</Link> <span>  </span>
       </nav>
       <Routes>
         <Route path="/" element={<Register />} />

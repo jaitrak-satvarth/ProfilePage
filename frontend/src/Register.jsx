@@ -159,6 +159,7 @@ export default function Register() {
 
   const submit = async (e) => {
     e.preventDefault();
+    localStorage.setItem("username", username);
     setMessage("Registering...");
     try {
       await API.post("register/", { username, email, password });

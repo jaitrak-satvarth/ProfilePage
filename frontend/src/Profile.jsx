@@ -60,12 +60,14 @@
 
 // frontend/src/pages/Profile.jsx
 import React, { useEffect, useState } from "react";
-import API, { initAuthTokenFromStorage, setAuthToken } from "./api";
+import API, { initAuthTokenFromStorage, setAuthToken, updateProfile } from "./api";
 import { useNavigate } from "react-router-dom";
 
 export default function Profile() {
   const [user, setUser] = useState(null);
+  const [username, setUsername] = useState("");
   const [err, setErr] = useState("");
+  const [message, setMessage] = useState("");
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -80,14 +82,43 @@ export default function Profile() {
       });
   }, []);
 
+  const submitUpdate = async (e) => {
+    e.preventDefault();
+    setMessage("Updating...");
+
+    try {
+      const updated = await updateProfile(username);
+      setUser(updated);
+      setMessage("Profile Updated.");
+    } catch (err) {
+      console.error(err);
+      const detail = err.response?.data || err.message;
+      setMessage(typeof detail === "string" ? detail : JSON.stringify(detail));
+    }
+  };
+
   if (err) return <div>{err}</div>;
   if (!user) return <div>Loading profile...</div>;
 
   return (
-    <div>
+    <div className="container">
       <h2>Welcome, {user.username}</h2>
       <p>Email: {user.email}</p>
       <p>Joined: {user.created_at || "N/A"}</p>
+      <form onSubmit={submitUpdate} style={{ marginTop: "20px" }}>
+        <label htmlFor="username">Edit Username:</label><br />
+        <input
+          type="text"
+          id="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          required
+        />
+        <br /><br />
+        <button type="submit">Update Username</button>
+      </form>
+
+      <div style={{ marginTop: "10px" }}>{message}</div>
     </div>
   );
 }

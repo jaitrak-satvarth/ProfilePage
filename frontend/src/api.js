@@ -60,7 +60,7 @@
 // }
 
 
-// frontend/src/api.js
+// frontend/src/api.jsx
 import axios from "axios";
 
 const API = axios.create({
@@ -70,11 +70,24 @@ const API = axios.create({
   },
 });
 
+export async function updateProfile(newUsername) {
+  try {
+    const response = await API.put("/profile/", {
+      username: newUsername,
+    });
+    return response.data;
+  } catch (error) {
+    console.error("Failed to update profile:", error);
+    throw error;
+  }
+}
+
 // set token header and localStorage
 export function setAuthToken(token) {
   if (token) {
     API.defaults.headers.common["Authorization"] = `Token ${token}`;
     localStorage.setItem("token", token);
+    console.log(`Hello, Your Token is ${token}.`)
   } else {
     delete API.defaults.headers.common["Authorization"];
     localStorage.removeItem("token");
