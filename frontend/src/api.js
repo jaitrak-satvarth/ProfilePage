@@ -1,74 +1,19 @@
-// // helper for API calls
-
-
-// const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/";
-
-// export async function registerUser({ username, email, password }) {
-//   const res = await fetch(`${API_URL}/register/`, {
-//     method: "POST",
-//     headers: {
-//       "Content-Type": "application/json",
-//     },
-//     body: JSON.stringify({ username, email, password }),
-//   });
-//   return res.json();
-// }
-
-// export async function verifyOtp({ username, otp }) {
-//   const res = await fetch(`${API_URL}/verify-otp/`, {
-//     method: "POST",
-//     headers: {
-//       "Content-Type": "application/json",
-//     },
-//     body: JSON.stringify({ username, otp }),
-//   });
-//   return res.json();
-// }
-
-// export async function loginUser({ username, password }) {
-//   const res = await fetch(`${API_URL}/login/`, {
-//     method: "POST",
-//     headers: {
-//       "Content-Type": "application/json",
-//     },
-//     body: JSON.stringify({ username, password }),
-//   });
-//   return res.json();
-// }
-
-// export async function getProfile(token) {
-//   const res = await fetch(`${API_URL}/profile/`, {
-//     method: "GET",
-//     headers: {
-//       "Content-Type": "application/json",
-//       "Authorization": `Token ${token}`,
-//     }
-//   });
-//   return res.json();
-// }
-
-// export async function updateProfile(token, newUsername) {
-//   const res = await fetch(`${API_URL}/profile/`, {
-//     method: "PUT",
-//     headers: {
-//       "Content-Type": "application/json",
-//       "Authorization": `Token ${token}`,
-//     },
-//     body: JSON.stringify({ username: newUsername })
-//   });
-//   return res.json();
-// }
-
-
-// frontend/src/api.jsx
 import axios from "axios";
+export const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api/";
 
 const API = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE || "http://127.0.0.1:8000/api/",
-  headers: {
-    "Content-Type": "application/json",
-  },
+  baseURL: API_URL,
+  timeout: 10000,
 });
+export function setAuthToken(token) {
+  if (token) {
+    API.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+    localStorage.setItem("token", token);
+  } else {
+    delete API.defaults.headers.common["Authorization"];
+    localStorage.removeItem("token");
+  }
+}
 
 export async function updateProfile(newUsername) {
   try {
@@ -81,20 +26,11 @@ export async function updateProfile(newUsername) {
     throw error;
   }
 }
-
-// set token header and localStorage
-export function setAuthToken(token) {
-  if (token) {
-    API.defaults.headers.common["Authorization"] = `Token ${token}`;
-    localStorage.setItem("token", token);
-    console.log(`Hello, Your Token is ${token}.`)
-  } else {
-    delete API.defaults.headers.common["Authorization"];
-    localStorage.removeItem("token");
-  }
+export function setRefreshToken(refresh) {
+  if (refresh) localStorage.setItem("refresh", refresh);
+  else localStorage.removeItem("refresh");
 }
 
-// initialize auth token on app load
 export function initAuthTokenFromStorage() {
   const token = localStorage.getItem("token");
   if (token) {
@@ -102,15 +38,53 @@ export function initAuthTokenFromStorage() {
   }
 }
 
-// simple interceptor to handle 401 and errors
+export async function loginUser(credentials) {
+  try {
+    const response = await API.post("token/", {
+      username: credentials.username,
+      password: credentials.password,
+    });
+    const { access, refresh } = response.data;
+    setAuthToken(access);
+    setRefreshToken(refresh);
+    const userResponse = await API.get("/profile/");
+    const user = userResponse.data;
+    return { token: access, user };
+  } catch (error) {
+    console.error("Login failed:", error);
+    return {
+      error: error.response?.data?.detail || "Something went wrong during login",
+    };
+  }
+}
+
+// from chatgpt
 API.interceptors.response.use(
-  (resp) => resp,
-  (error) => {
-    // Optionally handle global errors (e.g., token expired)
-    if (error.response && error.response.status === 401) {
-      // token invalid: clear it
-      delete API.defaults.headers.common["Authorization"];
-      localStorage.removeItem("token");
+  (response) => response,
+  async (error) => {
+    const originalRequest = error.config;
+    if (error.response && error.response.status === 401 && !originalRequest._retry) {
+      originalRequest._retry = true;
+      const refresh = localStorage.getItem("refresh");
+      if (!refresh) {
+        // No refresh token -> force login
+        setAuthToken(null);
+        setRefreshToken(null);
+        window.location.href = "/verify";
+        return Promise.reject(error);
+      }
+      try {
+        const res = await axios.post(`${API_URL}token/refresh/`, { refresh });
+        const newAccess = res.data.access;
+        setAuthToken(newAccess);
+        originalRequest.headers["Authorization"] = `Bearer ${newAccess}`;
+        return API(originalRequest);
+      } catch (err) {
+        setAuthToken(null);
+        setRefreshToken(null);
+        window.location.href = "/verify";
+        return Promise.reject(err);
+      }
     }
     return Promise.reject(error);
   }
